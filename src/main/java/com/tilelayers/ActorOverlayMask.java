@@ -41,6 +41,7 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntPredicate;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -98,6 +99,10 @@ final class ActorOverlayMask
     private final ArrayDeque<ActorSnapshot> spare = new ArrayDeque<>();
     private final ModelKey currentKey = new ModelKey();
     private int frameNumber;
+    // Read once per frame: the client's Animation Smoothing filter (null when
+    // off) and the client cycle, for ModelKey.
+    private IntPredicate interpolation;
+    private int gameCycle;
     // This frame's actors, in capture (priority) order; entries belong to the cache.
     private ActorSnapshot[] snapshots = new ActorSnapshot[0];
     private boolean[] visible = new boolean[0];
@@ -150,6 +155,8 @@ final class ActorOverlayMask
         Arrays.fill(snapshots, 0, count, null);
         count = 0;
         if (++frameNumber % EVICT_INTERVAL == 0) evictStale();
+        interpolation = client.getAnimationInterpolationFilter();
+        gameCycle = client.getGameCycle();
         started = false;
         submitted = false;
         cullReady = false;
@@ -214,11 +221,11 @@ final class ActorOverlayMask
         if (!mayBeOnScreen(actor, world, location, localZ)) return;
 
         // Skip getModel() when the model is known: same animation frames,
-        // spot anims and appearance as the copied geometry. With Animation
-        // Smoothing, the model still moves between keyframes; the copy then
-        // follows it in keyframe steps.
+        // spot anims and appearance as the copied geometry. Animation
+        // Smoothing moves interpolated models every client cycle, so those
+        // are reused only within the same cycle.
         ActorSnapshot snapshot = cache.get(actor);
-        currentKey.read(actor);
+        currentKey.read(actor, interpolation, gameCycle);
         boolean reuse = snapshot != null && snapshot.hasGeometry && snapshot.key.sameModel(currentKey);
         if (reuse) statReused++;
         else
